@@ -43,12 +43,23 @@ const TYYLI = `
   table.kisat th, table.kisat td { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid #eee; vertical-align: top; }
   table.kisat th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.02em; color: #666; }
   table.kisat tr:last-child td { border-bottom: none; }
-  table.kisat th button.jarjesta { all: unset; cursor: pointer; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; white-space: nowrap; }
-  table.kisat th button.jarjesta:hover { color: #1a1a1a; }
-  table.kisat th button.jarjesta:focus-visible { outline: 2px solid #4a7bd0; outline-offset: 2px; border-radius: 2px; }
-  table.kisat th button.jarjesta::after { content: ' ↕'; opacity: 0.35; }
+  table.kisat th .jarjesta { all: unset; cursor: pointer; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; white-space: nowrap; }
+  table.kisat th .jarjesta:hover { color: #1a1a1a; }
+  table.kisat th .jarjesta:focus-visible { outline: 2px solid #4a7bd0; outline-offset: 2px; border-radius: 2px; }
+  table.kisat th .jarjesta::after { content: ' ↕'; opacity: 0.35; }
   table.kisat th[aria-sort="ascending"] button.jarjesta::after { content: ' ▲'; opacity: 1; }
   table.kisat th[aria-sort="descending"] button.jarjesta::after { content: ' ▼'; opacity: 1; }
+  .suodatin { display: flex; gap: 0.4rem; margin-bottom: 1rem; font-size: 0.9rem; }
+  .suodatin a { padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 999px; text-decoration: none; color: #333; background: white; }
+  .suodatin a[aria-current="true"] { background: #1a1a1a; border-color: #1a1a1a; color: white; }
+  details.rypas { background: white; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 0.6rem; }
+  details.rypas > summary { cursor: pointer; padding: 0.6rem 0.8rem; }
+  details.rypas > table.kisat { border: none; border-top: 1px solid #eee; border-radius: 0 0 6px 6px; }
+  .sivutus { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin-top: 1rem; font-size: 0.9rem; }
+  .sivutus a, .sivutus span { padding: 0.3rem 0.65rem; border: 1px solid #ddd; border-radius: 4px; text-decoration: none; color: #333; background: white; }
+  .sivutus span[aria-current="page"] { background: #1a1a1a; border-color: #1a1a1a; color: white; }
+  .sivutus span.ei-kaytossa { color: #aaa; }
+  .sivutus span.vali { border: none; background: none; padding: 0.3rem 0.2rem; }
   table.kisat td a.otsikko { font-weight: 600; text-decoration: none; color: #1a1a1a; }
   table.kisat td a.otsikko:hover { text-decoration: underline; }
   .kortti a.otsikko { font-size: 1.05rem; font-weight: 600; text-decoration: none; color: #1a1a1a; }
