@@ -730,7 +730,30 @@ async function listKilpailunTulokset(db, kilpailuId) {
   return luokittain;
 }
 
+// Tulosarkisto (ks. functions/tulosarkisto/): lajin kaikkien arvottujen kilpailujen tulokset
+// yhdellä kyselyllä, täytehevoset pois lukien (ne eivät ole oikeita hevosia). `osallistujia`
+// on luokan tulosrivien määrä (täytehevoset mukaan lukien), jotta sijan voi suhteuttaa.
+async function listLajinTulokset(db, jaos) {
+  const { results } = await db
+    .prepare(
+      `SELECT k.id AS kilpailu_id, k.nimi AS kilpailu_nimi, k.kp, k.kp_iso, k.kutsu_url,
+              l.id AS luokka_id, l.nimi AS luokka_nimi, o.nimi, o.vh_tunnus, t.sija,
+              (SELECT COUNT(*) FROM tulokset t2 WHERE t2.luokka_id = l.id) AS osallistujia
+       FROM tulokset t
+       JOIN osallistujat o ON o.id = t.osallistuja_id
+       JOIN luokat l ON l.id = t.luokka_id
+       JOIN kilpailut k ON k.id = l.kilpailu_id
+       WHERE k.jaos = ? AND k.tila IN ('arvottu', 'tulokset_lahetetty', 'tulokset_virhe')
+         AND o.taytehevonen = 0
+       ORDER BY k.kp_iso DESC, k.id DESC, l.jarjestys, l.id, (t.sija IS NULL), t.sija`
+    )
+    .bind(jaos)
+    .all();
+  return results;
+}
+
 export {
+  listLajinTulokset,
   listTulokset,
   listKilpailunTulokset,
   lisaaTaytehevonen,

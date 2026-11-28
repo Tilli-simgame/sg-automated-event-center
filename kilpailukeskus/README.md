@@ -17,7 +17,7 @@ Cloudflare Pages -sovellus, joka rakentuu `../lib/*.js`:n VRL-automaation pääl
 Hallintasivut (`/kilpailut/*`, `/lajit/*`) on suojattu yhdellä jaetulla admin-tunnuksella
 (`ADMIN_USER` / `ADMIN_PASSWORD`, kirjautuminen `/kirjaudu`, ks. `functions/_middleware.js`).
 Julkisia ovat etusivu `/`, kilpailukutsut `/<jaos>/<vuosi>/<kuukausi>/<numero>`,
-ilmoittautuminen `/kilpailut/<id>/ilmoittaudu` ja `/rmp`.
+ilmoittautuminen `/kilpailut/<id>/ilmoittaudu`, `/rmp` ja `/tulosarkisto`.
 
 ## Arkkitehtuuri
 
@@ -148,6 +148,20 @@ VRL:n kisakalenteriin, vaan ilmoittautuminen avataan suoraan. Lajikohtaisesti as
 - pisteiden jako: pisteet sijoittain (esim. `10,9,8,7,6,5,4,3,2`) ja pisteet muille
   hyväksytyille, hylätyt 0 p. Pisteet lasketaan näytettäessä, joten muutos näkyy heti myös jo
   arvotuissa kilpailuissa (`0021_laji_pisteet.sql`).
+
+### Tulosarkisto ja ranking
+
+Julkinen `/tulosarkisto` listaa omat lajit, ja `/tulosarkisto/<lyhenne>` (esim. `/tulosarkisto/vmrj`)
+näyttää lajin pisterankingin sekä hevoshaun (`?hevonen=<nimi tai VH-tunnus>`, osittainen osuma
+riittää). Vuoden voi rajata (`?vuosi=VVVV`, kilpailupäivän mukaan). Mukana ovat arvotut
+kilpailut ilman täytehevosia (ks. `functions/tulosarkisto/`, `lib/tulosarkisto.js`).
+
+- Pisteet lasketaan lajin nykyisellä pistejaolla, joten pistejaon muutos päivittää myös
+  rankingin taaksepäin. Ilman pistejakoa ranking on voittojen mukaan.
+- Ranking: pisteet, tasatilanteessa voitot (sama sija), sitten startit (vähemmän parempi).
+- Hevonen tunnistetaan VH-tunnuksesta, tai sen puuttuessa osallistujarivin ensimmäisen ` - `
+  -erottimen jälkeisestä nimestä kirjainkoosta riippumatta (esim. `Ratsastaja - Hevonen`).
+  Saman nimiset eri hevoset tunnuksettomassa lajissa lasketaan siis yhteen.
 
 Jo arvotun oman lajin kilpailun voi arpoa uudelleen kilpailun sivun "Arvo tulokset uudelleen"
 -napista: vanhat tulokset ja täytehevoset poistetaan ja arvonta tehdään lajin nykyisillä

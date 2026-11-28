@@ -14,6 +14,7 @@
  *    tapauksessa - kirjautumissivun täytyy tietysti olla saavutettavissa kirjautumatta)
  *  - "/rmp" (suhteutetun arvonnan selitys, ks. functions/rmp/index.js - sivun VH-haku näytetään
  *    ja suoritetaan vain kirjautuneelle, sivu tarkistaa sen itse)
+ *  - "/tulosarkisto" (omien lajien tulosarkisto ja ranking, ks. functions/tulosarkisto/)
  *
  * Middleware on projektin juuressa (koskee siis myös "/<jaos>/..."-reittejä), joten
  * suojattavat polut tarkistetaan tässä eksplisiittisesti pathnamen perusteella sen sijaan
