@@ -41,10 +41,12 @@ function merkitseHylatyt(laji, sijoitukset) {
 // Tietokantakutsuja on kiinteä määrä kilpailua kohden luokkien ja osallistujien määrästä
 // riippumatta (osallistujat yhdellä kyselyllä, täytehevoset ja tulokset batcheina), koska
 // rivikohtaiset kyselyt ylittävät isolla kilpailulla Workerin yhden pyynnön API-kutsurajan.
-async function arvoJaTallenna(db, kilpailuId) {
+//
+// `rmpValimuisti` voidaan antaa ulkopuolelta (cron jakaa sen kaikkien saman ajon kilpailujen
+// kesken), jolloin kisaryppään kaikissa kilpailuissa startaava hevonen haetaan RMP:stä vain kerran.
+async function arvoJaTallenna(db, kilpailuId, { rmpValimuisti = new Map() } = {}) {
   const kilpailu = await getKilpailu(db, kilpailuId);
   const kaytaRmpPainotusta = Boolean(kilpailu) && String(kilpailu.arvontatapa) === SUHTEUTETTU_ARVONTATAPA;
-  const rmpValimuisti = new Map();
   // VRL:n jaoksilla ei ole riviä lajit-taulussa -> null -> ei täytehevosia.
   const villiLaji = kilpailu ? await getLaji(db, kilpailu.jaos) : null;
 

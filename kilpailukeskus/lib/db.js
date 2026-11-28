@@ -709,8 +709,30 @@ async function listTulokset(db, luokkaId) {
   return results;
 }
 
+// Kuten listTulokset, mutta koko kilpailun kaikki luokat yhdellä kyselyllä (Map luokka_id -> rivit).
+async function listKilpailunTulokset(db, kilpailuId) {
+  const { results } = await db
+    .prepare(
+      `SELECT t.luokka_id, t.sija, o.nimi FROM tulokset t
+       JOIN osallistujat o ON o.id = t.osallistuja_id
+       JOIN luokat l ON l.id = t.luokka_id
+       WHERE l.kilpailu_id = ?
+       ORDER BY t.luokka_id, (t.sija IS NULL), t.sija`
+    )
+    .bind(kilpailuId)
+    .all();
+  const luokittain = new Map();
+  for (const r of results) {
+    const avain = String(r.luokka_id);
+    if (!luokittain.has(avain)) luokittain.set(avain, []);
+    luokittain.get(avain).push(r);
+  }
+  return luokittain;
+}
+
 export {
   listTulokset,
+  listKilpailunTulokset,
   lisaaTaytehevonen,
   lisaaTaytehevoset,
   listKilpailunOsallistujat,
