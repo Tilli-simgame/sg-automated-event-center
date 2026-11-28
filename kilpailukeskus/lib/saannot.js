@@ -107,6 +107,7 @@ function ilmoittautuminenPaattynyt(kilpailu, nyt = Date.now()) {
 
 export {
   ilmoittautuminenPaattynyt,
+  onkoPistejako,
   jasennaPisteet,
   pisteetSijalle,
   pistejakoTeksti,
