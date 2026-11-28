@@ -36,6 +36,8 @@ import { pyydaJaSeuraaOhjauksia, poimiLomakeviesti, kirjaudu } from './http_clie
  *   Vähintään yksi luokka. `luokka` on tarkalleen se teksti, joka tallentuu tulokseen
  *   luokan nimeksi (esim. "1. Helppo A") - oltava yli 5 merkkiä pitkä, ks. yllä.
  *   `osallistujat`/`hylatyt` ovat vapaamuotoista tekstiä jaoksen omien sääntöjen mukaan.
+ * @param {object} [asetukset.jar]  Jo kirjautunut evästepurkki (http_client.js) - jos annettu,
+ *   kirjautuminen ohitetaan. Cron kirjautuu näin kerran ajoa kohden eikä kerran kilpailua kohden.
  * @param {boolean} [asetukset.varmistaSsl]
  * @param {number} [asetukset.timeoutMs]
  * @param {object} [valinnat]
@@ -83,18 +85,20 @@ async function lahetaTulokset(asetukset, valinnat = {}) {
 
   const lomakeUrl = `${baseUrl}/kilpailutoiminta/ilmoita_tulokset/${encodeURIComponent(asetukset.kisaId)}`;
 
-  const kirjautumistulos = await kirjaudu({
-    baseUrl,
-    identity: asetukset.identity,
-    password: asetukset.password,
-    lomakeUrl,
-    varmistaSsl,
-    timeoutMs,
-  });
+  const kirjautumistulos = asetukset.jar
+    ? { onnistui: true, jar: asetukset.jar }
+    : await kirjaudu({
+        baseUrl,
+        identity: asetukset.identity,
+        password: asetukset.password,
+        lomakeUrl,
+        varmistaSsl,
+        timeoutMs,
+      });
   if (!kirjautumistulos.onnistui) {
     return { onnistui: false, vaihe: 'kirjautuminen', viesti: kirjautumistulos.viesti };
   }
-  loki('Kirjautuminen onnistui.');
+  if (!asetukset.jar) loki('Kirjautuminen onnistui.');
 
   const lomakeKentat = {};
   luokat.forEach((luokka, i) => {
@@ -125,7 +129,7 @@ async function lahetaTulokset(asetukset, valinnat = {}) {
   const [viestiTyyppi, viestiTeksti] = poimiLomakeviesti(lomakevastaus.runko);
 
   if (viestiTyyppi === 'success') {
-    return { onnistui: true, vaihe: 'lomake', viesti: viestiTeksti || 'Tulos lähetetty käsittelyjonoon' };
+    return { onnistui: true, vaihe: 'lomake', jar: kirjautumistulos.jar, viesti: viestiTeksti || 'Tulos lähetetty käsittelyjonoon' };
   }
   if (viestiTyyppi === 'danger') {
     return { onnistui: false, vaihe: 'lomake', viesti: viestiTeksti || 'Tulosten lähetys hylättiin, syytä ei saatu selville.' };

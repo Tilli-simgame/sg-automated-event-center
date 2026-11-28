@@ -7,11 +7,15 @@
  * sivulta käsin ennen kuin tämä voi onnistua (ks. functions/kilpailut/[id]/aseta-kisa-id.js).
  */
 
-import { getKilpailu, listLuokat, listTulokset, merkitseTuloksetLahetetty } from './db.js';
+import { getKilpailu, listLuokat, listKilpailunTulokset, merkitseTuloksetLahetetty } from './db.js';
 import { lahetaTulokset } from './tulokset_client.js';
 import { onkoVirallinenJaos } from './jaokset.js';
 
-async function laheteTuloksetVrl(env, kilpailuId) {
+// `istunto` (valinnainen, cron antaa saman olion kaikille ajon kilpailuille): ensimmäinen
+// onnistunut lähetys tallentaa siihen VRL-kirjautumisen evästepurkin, ja seuraavat kilpailut
+// käyttävät sitä uudelleen. Jokainen kirjautuminen on useampi alipyyntö (POST + ohjaukset),
+// ja Workerin alipyyntöraja (ilmaisella tasolla 50 / ajo) täyttyi kisaryppään kanssa.
+async function laheteTuloksetVrl(env, kilpailuId, istunto = {}) {
   const kilpailu = await getKilpailu(env.DB, kilpailuId);
   if (!kilpailu) {
     return { onnistui: false, viesti: 'Kilpailua ei löytynyt.' };
@@ -34,12 +38,13 @@ async function laheteTuloksetVrl(env, kilpailuId) {
   }
 
   const luokat = await listLuokat(env.DB, kilpailuId);
+  const tuloksetLuokittain = await listKilpailunTulokset(env.DB, kilpailuId);
   const luokatData = [];
   for (const luokka of luokat) {
     // Luokka lähetetään myös ilman osallistujia (tyhjänä), jotta se näkyy VRL:n tuloksissa.
     // VRL laskee osallistujat riveittäin, joten nimen sisäiset rivinvaihdot (esim. ulkoisesta
     // hevosrajapinnasta tulleet, ks. lib/omat_hevoset.js) litistetään välilyönneiksi.
-    const tulokset = (await listTulokset(env.DB, luokka.id)).map((t) => ({
+    const tulokset = (tuloksetLuokittain.get(String(luokka.id)) || []).map((t) => ({
       ...t,
       nimi: (t.nimi || '').replace(/\s+/g, ' ').trim(),
     }));
@@ -60,7 +65,9 @@ async function laheteTuloksetVrl(env, kilpailuId) {
     password: env.VRL_PASSWORD,
     kisaId: kilpailu.vrl_kisa_id,
     luokat: luokatData,
+    jar: istunto.jar,
   });
+  if (tulos.onnistui && tulos.jar) istunto.jar = tulos.jar;
 
   await merkitseTuloksetLahetetty(env.DB, kilpailuId, { onnistui: tulos.onnistui, viesti: tulos.viesti });
   return tulos;

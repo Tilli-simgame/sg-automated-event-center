@@ -11,20 +11,51 @@ import { listArvontaaOdottavat } from '../../lib/db.js';
 import { arvoJaTallenna } from '../../lib/kilpailun_arvonta.js';
 import { laheteTuloksetVrl } from '../../lib/kilpailun_tulosten_lahetys.js';
 
+// Workerin yksi ajo saa tehdä rajallisen määrän alipyyntöjä (fetch; ilmaisella tasolla 50).
+// Kilpailu kuluttaa VRL-lähetykseen muutaman ja suhteutetussa arvonnassa yhden per RMP:stä
+// haettava hevonen, joten kisaryppään kaikki kilpailut eivät välttämättä mahdu samaan ajoon.
+// Uutta kilpailua ei aloiteta, kun rajasta on käytetty tämä määrä - loput jäävät tilaan
+// 'avoinna' ja käsitellään seuraavalla ajolla (15 min päästä).
+const ALIPYYNTOJA_ENINTAAN_ENNEN_UUTTA_KILPAILUA = 25;
+
 async function kasitteleValmiitKilpailut(env) {
   const kilpailut = await listArvontaaOdottavat(env.DB);
   let onnistuneet = 0;
-  for (const kilpailu of kilpailut) {
-    try {
-      await arvoJaTallenna(env.DB, kilpailu.id);
-      const tulos = await laheteTuloksetVrl(env, kilpailu.id);
-      if (tulos.onnistui) onnistuneet += 1;
-      console.log(`Kilpailu ${kilpailu.id} (${kilpailu.nimi}): arvottu, tulokset ${tulos.onnistui ? 'lähetetty' : 'EI lähetetty: ' + tulos.viesti}`);
-    } catch (virhe) {
-      console.error(`Kilpailu ${kilpailu.id} (${kilpailu.nimi}): käsittely epäonnistui: ${virhe.message}`);
+  let kasitelty = 0;
+
+  // Lasketaan tämän ajon fetch-kutsut (VRL + RMP). D1-kutsut eivät kulje fetchin kautta.
+  const alkuperainenFetch = globalThis.fetch;
+  let alipyyntoja = 0;
+  globalThis.fetch = (...args) => {
+    alipyyntoja += 1;
+    return alkuperainenFetch(...args);
+  };
+
+  // Jaetaan koko ajon kesken: VRL-kirjautuminen tehdään kerran, ja kisaryppään kaikissa
+  // kilpailuissa startaava hevonen haetaan RMP:stä kerran.
+  const vrlIstunto = {};
+  const rmpValimuisti = new Map();
+
+  try {
+    for (const kilpailu of kilpailut) {
+      if (alipyyntoja >= ALIPYYNTOJA_ENINTAAN_ENNEN_UUTTA_KILPAILUA) {
+        console.log(`Alipyyntöjä käytetty ${alipyyntoja} - loput ${kilpailut.length - kasitelty} kilpailua käsitellään seuraavalla ajolla.`);
+        break;
+      }
+      kasitelty += 1;
+      try {
+        await arvoJaTallenna(env.DB, kilpailu.id, { rmpValimuisti });
+        const tulos = await laheteTuloksetVrl(env, kilpailu.id, vrlIstunto);
+        if (tulos.onnistui) onnistuneet += 1;
+        console.log(`Kilpailu ${kilpailu.id} (${kilpailu.nimi}): arvottu, tulokset ${tulos.onnistui ? 'lähetetty' : 'EI lähetetty: ' + tulos.viesti}`);
+      } catch (virhe) {
+        console.error(`Kilpailu ${kilpailu.id} (${kilpailu.nimi}): käsittely epäonnistui: ${virhe.message}`);
+      }
     }
+  } finally {
+    globalThis.fetch = alkuperainenFetch;
   }
-  return { kasitelty: kilpailut.length, onnistuneet };
+  return { kasitelty, onnistuneet, odottaa: kilpailut.length - kasitelty };
 }
 
 export default {
