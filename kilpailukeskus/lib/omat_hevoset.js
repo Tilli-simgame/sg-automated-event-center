@@ -25,7 +25,7 @@
  * eivät ylitä rajaa vain koska lisäys on automaattinen.
  */
 
-import { listOsallistujat, lisaaOsallistuja, getLaji, listLomalista } from './db.js';
+import { listKilpailunOsallistujat, lisaaOsallistujat, getLaji, listLomalista } from './db.js';
 import { hevostaRatsastajaaKohtiLuokassa } from './saannot.js';
 import { onkoVirallinenJaos } from './jaokset.js';
 
@@ -84,9 +84,16 @@ function sanat(s) {
 }
 
 // Ensin täsmälleen samat sanat, sitten (jos yksiselitteinen) sanoittainen lyhenne -
-// esim. luokka "15 km (ihanne)" vastaa lajitasoa "15 km ihanneaika".
-function etsiLuokka(luokkaSanat, lajitaso) {
-  const tasoSanat = sanat(lajitaso);
+// esim. luokka "15 km (ihanne)" vastaa lajitasoa "15 km ihanneaika". Sama lajitaso toistuu
+// sadoilla hevosilla, joten luokka katsotaan kerran per lajitaso (`tasoMuisti`).
+function etsiLuokka(luokkaSanat, lajitaso, tasoMuisti) {
+  if (tasoMuisti && tasoMuisti.has(lajitaso)) return tasoMuisti.get(lajitaso);
+  const luokka = etsiLuokkaSanoista(luokkaSanat, sanat(lajitaso));
+  if (tasoMuisti) tasoMuisti.set(lajitaso, luokka);
+  return luokka;
+}
+
+function etsiLuokkaSanoista(luokkaSanat, tasoSanat) {
   const samat = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const tarkka = luokkaSanat.find(({ s }) => samat(s, tasoSanat));
   if (tarkka) return tarkka.luokka;
@@ -125,9 +132,12 @@ function sekoita(taulukko) {
  *   oletus sg-visu-rajapinta; env.OMA_RATSASTAJA_NIMI, env.OMA_RATSASTAJA_VRL_TUNNUS)
  * @param {object} kilpailu db.js:n getKilpailu-rivi
  * @param {Array}  luokat   db.js:n listLuokat(kilpailu.id) - sama kilpailun luokkalista
+ * @param {object} [jaettu] Saman pyynnön kilpailujen kesken jaettu välimuisti (kisarypäs, ks.
+ *   lib/vrl_kisa_id_haku.js): rajapinnan hevoslista haetaan ja jäsennetään kerran per laji ja
+ *   lomalista kerran per pyyntö. Ilman sitä haetaan kuten ennenkin.
  * @returns {Promise<{lisatty: number, virheet: string[]}>}
  */
-async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
+async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat, jaettu = {}) {
   const virheet = [];
 
   // Oman lajin rajapintanimi tulee lajin asetuksista (ks. migrations/0017_laji_omat_hevoset.sql),
@@ -151,7 +161,9 @@ async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
 
   let hevoset;
   try {
-    hevoset = await haeOmatHevoset(apiUrl, laji);
+    jaettu.hevoset ??= new Map();
+    if (!jaettu.hevoset.has(laji)) jaettu.hevoset.set(laji, haeOmatHevoset(apiUrl, laji));
+    hevoset = await jaettu.hevoset.get(laji);
   } catch (virhe) {
     console.error('Omien hevosten haku epäonnistui:', virhe);
     return { lisatty: 0, virheet: [`Hevosten haku ulkoisesta rajapinnasta epäonnistui: ${virhe.message || virhe}`] };
@@ -171,10 +183,38 @@ async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
 
   // Lomalla olevat hevoset (ks. migrations/0023_lomalista.sql, /kilpailut/lomalista) ohitetaan
   // hiljaa - ne eivät ole virheitä, vaan järjestäjän oma valinta.
-  const lomalla = new Set((await listLomalista(env.DB)).map((r) => normalisoi(r.vh_tunnus)));
+  jaettu.lomalla ??= listLomalista(env.DB).then((rivit) => new Set(rivit.map((r) => normalisoi(r.vh_tunnus))));
+  const lomalla = await jaettu.lomalla;
 
   const luokkaSanat = luokat.map((luokka) => ({ luokka, s: sanat(luokka.nimi) }));
-  let lisatty = 0;
+  const tasoMuisti = new Map();
+
+  // Kilpailun nykyiset osallistujat haetaan yhdellä kyselyllä ja uudet lisätään lopuksi yhtenä
+  // batchina. Aiemmin jokaiselle hevoselle tehtiin oma kysely ja INSERT: rajapinta palauttaa
+  // satoja hevosia lajia kohden, ja kisaryppäässä sama toistui jokaiselle kilpailulle, mikä
+  // ylitti Workerin CPU-rajan (virhe 1102) ensimmäisellä kutsusivun latauksella. Tämän ajon
+  // lisäykset kirjataan muistissa olevaan listaan, jotta idempotenssi- ja täyttörajatarkistukset
+  // näkevät ne kuten ennenkin.
+  const osallistujatLuokittain = await listKilpailunOsallistujat(env.DB, kilpailu.id);
+  const omaTunnus = normalisoi(env.OMA_RATSASTAJA_VRL_TUNNUS);
+  const uudet = [];
+  // Luokan tilanne tiivistettynä (lasketaan kerran per luokka, ei joka hevoselle): jo mukana
+  // olevat VH-tunnukset, osallistujamäärä ja oman ratsastajan hevosten määrä.
+  const luokkienTilat = new Map();
+  const luokanTila = (luokka) => {
+    const avain = String(luokka.id);
+    let tila = luokkienTilat.get(avain);
+    if (!tila) {
+      const osallistujat = osallistujatLuokittain.get(avain) || [];
+      tila = {
+        vhTunnukset: new Set(osallistujat.map((o) => normalisoi(o.vh_tunnus))),
+        maara: osallistujat.length,
+        omia: osallistujat.filter((o) => normalisoi(o.vrl_tunnus) === omaTunnus).length,
+      };
+      luokkienTilat.set(avain, tila);
+    }
+    return tila;
+  };
 
   for (const hevonen of hevoset) {
     // Rajapinnan nimissä voi olla rivinvaihtoja (esim. "TuuHa's \n\nMercadona") - VRL:n
@@ -193,21 +233,19 @@ async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
       continue;
     }
 
-    const luokka = etsiLuokka(luokkaSanat, lajitaso);
+    const luokka = etsiLuokka(luokkaSanat, lajitaso, tasoMuisti);
     if (!luokka) {
       virheet.push(`${nimi} (${vhTunnus}): lajitasoa "${lajitaso}" vastaavaa luokkaa ei löytynyt kilpailusta.`);
       continue;
     }
 
     // Idempotenssi: käsin laukaistu uudelleenhaku (ks. [id]/hae-omat-hevoset.js) ei saa
-    // lisätä samaa hevosta samaan luokkaan toiseen kertaan. Haetaan tuoreena joka
-    // hevoselle, koska tämän saman ajon aiemmat lisäykset (edelliset silmukan kierrokset)
-    // vaikuttavat sekä täällä että alla olevassa täyttöraja-tarkistuksessa.
-    const osallistujat = await listOsallistujat(env.DB, luokka.id);
-    const jo_lisatty = osallistujat.some((o) => normalisoi(o.vh_tunnus) === normalisoi(vhTunnus));
-    if (jo_lisatty) continue;
+    // lisätä samaa hevosta samaan luokkaan toiseen kertaan. Lista sisältää myös tämän saman
+    // ajon aiemmat lisäykset (ks. luokanTila), jotka vaikuttavat myös täyttöraja-tarkistukseen.
+    const tila = luokanTila(luokka);
+    if (tila.vhTunnukset.has(normalisoi(vhTunnus))) continue;
 
-    if (luokka.max_osallistujia != null && osallistujat.length >= luokka.max_osallistujia) {
+    if (luokka.max_osallistujia != null && tila.maara >= luokka.max_osallistujia) {
       virheet.push(
         `${nimi} (${vhTunnus}): luokka "${luokka.nimi}" on jo täynnä (enintään ${luokka.max_osallistujia} osallistujaa) - ei lisätty.`
       );
@@ -222,10 +260,7 @@ async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
     // hevosta samaan luokkaan voi kerralla tulla.
     if (luokka.max_osallistujia != null) {
       const raja = hevostaRatsastajaaKohtiLuokassa(villiLaji, luokka.max_osallistujia);
-      const omiaLuokassa = osallistujat.filter(
-        (o) => normalisoi(o.vrl_tunnus) === normalisoi(env.OMA_RATSASTAJA_VRL_TUNNUS)
-      ).length;
-      if (omiaLuokassa >= raja) {
+      if (tila.omia >= raja) {
         virheet.push(
           `${nimi} (${vhTunnus}): ratsastajalla on jo luokassa "${luokka.nimi}" enimmäismäärä omia hevosia ` +
             `(${raja}) - ei lisätty.`
@@ -239,11 +274,14 @@ async function lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat) {
     const osallistujaNimi = villiLaji && villiLaji.ilman_tunnuksia
       ? `${env.OMA_RATSASTAJA_NIMI} - ${nimi}`
       : `${env.OMA_RATSASTAJA_NIMI} (${env.OMA_RATSASTAJA_VRL_TUNNUS}) - ${nimi} ${vhTunnus}`;
-    await lisaaOsallistuja(env.DB, luokka.id, osallistujaNimi, env.OMA_RATSASTAJA_VRL_TUNNUS, vhTunnus);
-    lisatty += 1;
+    uudet.push({ luokkaId: luokka.id, nimi: osallistujaNimi, vrlTunnus: env.OMA_RATSASTAJA_VRL_TUNNUS, vhTunnus });
+    tila.vhTunnukset.add(normalisoi(vhTunnus));
+    tila.maara += 1;
+    tila.omia += 1;
   }
 
-  return { lisatty, virheet };
+  await lisaaOsallistujat(env.DB, uudet);
+  return { lisatty: uudet.length, virheet };
 }
 
 export { lisaaOmatHevosetAutomaattisesti, valmisOmilleHevosille, OMA_TALLI, JAOS_LAJIT };

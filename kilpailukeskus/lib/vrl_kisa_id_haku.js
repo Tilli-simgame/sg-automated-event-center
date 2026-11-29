@@ -45,9 +45,15 @@ function luoKalenteri(env) {
 
 // Omien hevosten automaattilisäys (ks. lib/omat_hevoset.js), jos kilpailu on siihen valmis eikä
 // lisäystä ole vielä tehty (omat_hevoset_lisatty_at) - palauttaa kilpailun päivitettynä.
-async function lisaaOmatHevosetJosValmis(env, kilpailu, luokat) {
+// `jaettu`: ks. lisaaOmatHevosetAutomaattisesti (kisaryppään kilpailut jakavat hevoslistan).
+async function lisaaOmatHevosetJosValmis(env, kilpailu, luokat, jaettu) {
   if (!valmisOmilleHevosille(kilpailu) || kilpailu.omat_hevoset_lisatty_at) return kilpailu;
-  const tulos = await lisaaOmatHevosetAutomaattisesti(env, kilpailu, luokat || (await listLuokat(env.DB, kilpailu.id)));
+  const tulos = await lisaaOmatHevosetAutomaattisesti(
+    env,
+    kilpailu,
+    luokat || (await listLuokat(env.DB, kilpailu.id)),
+    jaettu
+  );
   await merkitseOmatHevosetLisatty(env.DB, kilpailu.id, tulos.virheet);
   return {
     ...kilpailu,
@@ -63,7 +69,7 @@ async function lisaaOmatHevosetJosValmis(env, kilpailu, luokat) {
  * @returns {Promise<object>} sama kilpailu, tai kopio jossa vrl_kisa_id on täydennetty jos
  *   haku onnistui juuri nyt (jotta kutsuva sivu ei tarvitse erillistä uudelleenlatausta)
  */
-async function yritaHakeaVrlKisaId(env, kilpailu, kalenteri = luoKalenteri(env)) {
+async function yritaHakeaVrlKisaId(env, kilpailu, kalenteri = luoKalenteri(env), jaettu) {
   if (!kilpailu || kilpailu.vrl_kisa_id || kilpailu.tila !== 'avoinna') return kilpailu;
   // Villin lajin (ks. migrations/0013_lajit.sql) kilpailua ei koskaan lähetetä VRL:ään, joten
   // sitä ei myöskään koskaan löydy VRL:n kisakalenterista - haku vain kuormittaisi VRL:n
@@ -82,12 +88,17 @@ async function yritaHakeaVrlKisaId(env, kilpailu, kalenteri = luoKalenteri(env))
   if (tulos) {
     // asetaVrlKisaId nollaa myös omat_hevoset_lisatty_at:n (ks. db.js), joten lisäys tehdään nyt.
     await asetaVrlKisaId(env.DB, kilpailu.id, tulos.kisaId);
-    return lisaaOmatHevosetJosValmis(env, {
-      ...kilpailu,
-      vrl_kisa_id: tulos.kisaId,
-      omat_hevoset_lisatty_at: null,
-      omat_hevoset_virheet: null,
-    });
+    return lisaaOmatHevosetJosValmis(
+      env,
+      {
+        ...kilpailu,
+        vrl_kisa_id: tulos.kisaId,
+        omat_hevoset_lisatty_at: null,
+        omat_hevoset_virheet: null,
+      },
+      null,
+      jaettu
+    );
   }
 
   await merkitseVrlKisaIdYritetty(env.DB, kilpailu.id);
@@ -111,13 +122,15 @@ async function yritaHakeaVrlKisaId(env, kilpailu, kalenteri = luoKalenteri(env))
  */
 async function kasitteleRyppaanKilpailut(env, kilpailu, ryppaanKilpailut, kalenteri = luoKalenteri(env)) {
   const tulos = [];
+  // Ryppään kilpailut ovat usein samaa lajia: hevoslista haetaan ja jäsennetään vain kerran.
+  const jaettu = {};
   for (const k of ryppaanKilpailut) {
     if (k.id === kilpailu.id) {
       tulos.push({ ...k, ...kilpailu });
       continue;
     }
     try {
-      tulos.push(await lisaaOmatHevosetJosValmis(env, await yritaHakeaVrlKisaId(env, k, kalenteri)));
+      tulos.push(await lisaaOmatHevosetJosValmis(env, await yritaHakeaVrlKisaId(env, k, kalenteri, jaettu), null, jaettu));
     } catch (virhe) {
       console.error(`Ryppään kilpailun ${k.id} käsittely epäonnistui:`, virhe);
       tulos.push(k);

@@ -74,10 +74,13 @@ async function haeKalenterinRivit({ baseUrl, timeoutMs }) {
 function etsiKisaId(rivit, kutsuUrl, varatutIdt) {
   const haettava = normalisoiUrl(kutsuUrl);
   if (!haettava || !rivit) return null;
+  // Kisaryppäässä samat rivit täsmätään jokaiselle kilpailulle (ks. lib/vrl_kisa_id_haku.js:n
+  // luoKalenteri), joten normalisoitu url muistetaan rivillä - new URL() satoja kertoja per
+  // kilpailu söi turhaan Workerin CPU-aikaa.
   const osumat = rivit.filter(
     (r) =>
       r.kisa_id &&
-      normalisoiUrl(r.url) === haettava &&
+      (r._normUrl ??= normalisoiUrl(r.url)) === haettava &&
       !(varatutIdt && varatutIdt.has(String(r.kisa_id).trim()))
   );
   if (osumat.length !== 1) return null;
