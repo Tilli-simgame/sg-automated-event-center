@@ -730,10 +730,56 @@ async function listKilpailunTulokset(db, kilpailuId) {
   return luokittain;
 }
 
-// Tulosarkisto (ks. functions/tulosarkisto/): lajin kaikkien arvottujen kilpailujen tulokset
-// yhdellä kyselyllä, täytehevoset pois lukien (ne eivät ole oikeita hevosia). `osallistujia`
-// on luokan tulosrivien määrä (täytehevoset mukaan lukien), jotta sijan voi suhteuttaa.
-async function listLajinTulokset(db, jaos) {
+// Tulosarkisto (ks. functions/tulosarkisto/). Mukana lajin arvotut kilpailut, täytehevoset pois
+// lukien (ne eivät ole oikeita hevosia). Raskas työ tehdään kannassa: Workerin CPU-aika on
+// rajattu (ilmaisversiossa 10 ms/pyyntö, ylitys = virhe 1102), eikä kaikkien tulosrivien
+// käsittely JS:ssä mahdu siihen, kun tuloksia kertyy tuhansia.
+const ARKISTON_TILAT = `('arvottu', 'tulokset_lahetetty', 'tulokset_virhe')`;
+
+// Vuodet, joilta lajilla on tuloksia, uusin ensin.
+async function listLajinTulosvuodet(db, jaos) {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT substr(k.kp_iso, 1, 4) AS vuosi
+       FROM kilpailut k
+       WHERE k.jaos = ? AND k.tila IN ${ARKISTON_TILAT} AND k.kp_iso IS NOT NULL
+         AND EXISTS (SELECT 1 FROM luokat l JOIN tulokset t ON t.luokka_id = l.id WHERE l.kilpailu_id = k.id)
+       ORDER BY vuosi DESC`
+    )
+    .bind(jaos)
+    .all();
+  return results.map((r) => r.vuosi).filter(Boolean);
+}
+
+// Rankingin raaka-aine valmiiksi koostettuna: VH-tunnukselliset hevoset yhdellä rivillä
+// tunnusta kohden, tunnuksettomat osallistujariveittäin (saman hevosen eri ratsastajien rivit
+// yhdistetään nimen perusteella JS:ssä, ks. lib/tulosarkisto.js:n kokoaRanking). Pisteet
+// lasketaan kannassa: `pisteLauseke` on lib/tulosarkisto.js:n pisteSql-funktion tuottama
+// SQL-lauseke (koostuu pelkistä kokonaisluvuista, ei käyttäjän syötettä).
+async function listLajinRankingRivit(db, jaos, vuosi, pisteLauseke) {
+  const { results } = await db
+    .prepare(
+      `SELECT MAX(o.nimi) AS nimi, MAX(o.vh_tunnus) AS vh_tunnus,
+              SUM(${pisteLauseke}) AS pisteet, COUNT(*) AS startit,
+              SUM(CASE WHEN t.sija = 1 THEN 1 ELSE 0 END) AS voitot
+       FROM tulokset t
+       JOIN osallistujat o ON o.id = t.osallistuja_id
+       JOIN luokat l ON l.id = t.luokka_id
+       JOIN kilpailut k ON k.id = l.kilpailu_id
+       WHERE k.jaos = ?1 AND k.tila IN ${ARKISTON_TILAT} AND o.taytehevonen = 0
+         AND (?2 = '' OR substr(k.kp_iso, 1, 4) = ?2)
+       GROUP BY CASE WHEN COALESCE(o.vh_tunnus, '') <> '' THEN 'vh:' || upper(o.vh_tunnus) ELSE 'nimi:' || o.nimi END`
+    )
+    .bind(jaos, vuosi || '')
+    .all();
+  return results;
+}
+
+// Hevoshaun startit. `likeMalli` on LIKE-ehto (ks. lib/tulosarkisto.js:n hakuLikeMalli), joka
+// rajaa rivit kannassa väljästi; tarkka osuma hevosen nimeen/VH-tunnukseen katsotaan JS:ssä.
+// `osallistujia` on luokan tulosrivien määrä (täytehevoset mukaan lukien), jotta sijan voi
+// suhteuttaa. Rivimäärä on rajattu, ettei liian yleinen hakusana (esim. "a") kaada sivua.
+async function listLajinHakuTulokset(db, jaos, vuosi, likeMalli, raja = 500) {
   const { results } = await db
     .prepare(
       `SELECT k.id AS kilpailu_id, k.nimi AS kilpailu_nimi, k.kp, k.kp_iso, k.kutsu_url,
@@ -743,17 +789,21 @@ async function listLajinTulokset(db, jaos) {
        JOIN osallistujat o ON o.id = t.osallistuja_id
        JOIN luokat l ON l.id = t.luokka_id
        JOIN kilpailut k ON k.id = l.kilpailu_id
-       WHERE k.jaos = ? AND k.tila IN ('arvottu', 'tulokset_lahetetty', 'tulokset_virhe')
-         AND o.taytehevonen = 0
-       ORDER BY k.kp_iso DESC, k.id DESC, l.jarjestys, l.id, (t.sija IS NULL), t.sija`
+       WHERE k.jaos = ?1 AND k.tila IN ${ARKISTON_TILAT} AND o.taytehevonen = 0
+         AND (?2 = '' OR substr(k.kp_iso, 1, 4) = ?2)
+         AND (o.nimi LIKE ?3 ESCAPE '\\' OR o.vh_tunnus LIKE ?3 ESCAPE '\\')
+       ORDER BY k.kp_iso DESC, k.id DESC, l.jarjestys, l.id, (t.sija IS NULL), t.sija
+       LIMIT ?4`
     )
-    .bind(jaos)
+    .bind(jaos, vuosi || '', likeMalli, raja)
     .all();
   return results;
 }
 
 export {
-  listLajinTulokset,
+  listLajinTulosvuodet,
+  listLajinRankingRivit,
+  listLajinHakuTulokset,
   listTulokset,
   listKilpailunTulokset,
   lisaaTaytehevonen,

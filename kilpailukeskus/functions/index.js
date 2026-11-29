@@ -38,6 +38,9 @@ const TILA_JARJESTYS = [
 ];
 
 const AVOIMET_TILAT = new Set(['avoinna', 'avoinna_odottaa']);
+// Yksi kollaattori koko pyynnölle: localeCompare(x, 'fi') hakisi sen joka vertailulla
+// uudestaan, mikä on lajittelussa yllättävän kallista (Workerin CPU-raja, virhe 1102).
+const COLLATOR = new Intl.Collator('fi');
 const SIVUN_KOKO = 25;
 const RYPPAITA_SIVULLA = 10;
 
@@ -208,7 +211,7 @@ export async function onRequestGet({ request, env }) {
   suodatetut.sort((a, b) => {
     const x = arvo(a);
     const y = arvo(b);
-    const ero = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'fi');
+    const ero = typeof x === 'number' ? x - y : COLLATOR.compare(String(x), String(y));
     // Tasatilanteessa säilytetään kannan järjestys (uusin KP ensin, ks. lib/db.js listKilpailut).
     return ero * kerroin || a.i - b.i;
   });
