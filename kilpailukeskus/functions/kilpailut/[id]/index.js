@@ -200,7 +200,12 @@ export async function onRequestGet({ params, env }) {
            <ul>${ryppaanKilpailut
              .map(
                (k) =>
-                 `<li>${k.id === kilpailu.id ? `<strong>${escHtml(k.nimi)}</strong>` : `<a href="/kilpailut/${k.id}">${escHtml(k.nimi)}</a>`}
+                 `<li>${
+                   julkaisemattomat.includes(k)
+                     ? `<input type="checkbox" form="poista-ryppaasta" name="poistettava" value="${k.id}"
+                          aria-label="Valitse poistettavaksi: ${escHtml(k.nimi)}" style="width:auto;margin:0 0.4em 0 0">`
+                     : ''
+                 }${k.id === kilpailu.id ? `<strong>${escHtml(k.nimi)}</strong>` : `<a href="/kilpailut/${k.id}">${escHtml(k.nimi)}</a>`}
                   ${tilaBadge(k)}</li>`
              )
              .join('')}</ul>
@@ -210,6 +215,18 @@ export async function onRequestGet({ params, env }) {
                     <input type="hidden" name="koko_rypas" value="1">
                     <button type="submit">${villi ? 'Avaa ilmoittautuminen' : 'Hyväksy ja lähetä VRL:n kisakalenteriin'}
                       kaikkiin ryppään julkaisemattomiin kilpailuihin (${julkaisemattomat.length})</button>
+                  </form>`
+               : ''
+           }
+           ${
+             julkaisemattomat.length > 0
+               ? `<form id="poista-ryppaasta" method="post" action="/kilpailut/${kilpailu.id}/poista"
+                      onsubmit="const n = this.ownerDocument.querySelectorAll('input[form=poista-ryppaasta]:checked').length;
+                                if (!n) { alert('Valitse ensin poistettavat kilpailut listasta.'); return false; }
+                                return confirm('Poistetaanko ' + n + ' valittua kilpailua kokonaan? Niiden luokat ja osallistujat poistuvat mukana. Tätä ei voi perua.')">
+                    <p class="pieni">Julkaisemattomia kilpailuja (luonnos tai VRL-lähetys epäonnistui) voi poistaa ryppäästä
+                      valitsemalla ne listasta.</p>
+                    <button type="submit" class="toissijainen">Poista valitut kilpailut</button>
                   </form>`
                : ''
            }
